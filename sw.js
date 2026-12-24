@@ -1,4 +1,4 @@
-const BUILD = "91";
+const BUILD = "92";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
