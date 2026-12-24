@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta http-equiv="Cache-Control" content="no-store" />
-  <meta name="app-build" content="91" />
+  <meta name="app-build" content="92" />
   <title>База Баляевой</title>
   <meta name="theme-color" content="#0a1628" />
   <meta name="theme-color" content="#0a1628" media="(prefers-color-scheme: light)" />
@@ -17,9 +17,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="База" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=91" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=91" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=91" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=92" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=92" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=92" />
   <style>
     :root {
       --bg-start: #0a1628;
@@ -2065,7 +2065,7 @@
   <header class="brand-bar">
     <div class="brand-bar-plate">
       <div class="brand-bar-inner">
-        <img class="brand-logo" src="icons/logo.png?v=91" alt="База Баляевой" />
+        <img class="brand-logo" src="icons/logo.png?v=92" alt="База Баляевой" />
         <button type="button" class="sync-orb busy" id="sync-now" title="Синхронизация…" aria-label="Синхронизировать">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" d="M3.2 12a8.8 8.8 0 0 1 8.8-8.8 9.5 9.5 0 0 1 6.6 2.7L21 8.2"/>
@@ -2380,7 +2380,7 @@
     const STORAGE_KEY = "finansovyy-uchet-data";
     const SYNC_KEY = "finansovyy-uchet-sync";
     const SESSION_KEY = "finansovyy-uchet-session";
-    const APP_BUILD = "91";
+    const APP_BUILD = "92";
     const APP_RELOAD_KEY = "finansovyy-uchet-reload";
 
     async function ensureLatestApp() {
@@ -2774,13 +2774,60 @@ grant all on table public.finance_state to anon, authenticated, public;`;
       if (drop.size) contractor.records = recs.filter((r) => !drop.has(r.id));
     }
 
+    function loanRate(record) {
+      return Number(record && (record.interestRate != null ? record.interestRate : record.rate)) || 0;
+    }
+
+    function loanIssueDate(record) {
+      return (record && (record.issueDate || record.date)) || "";
+    }
+
+    function loanDueOn(record, endDate) {
+      const amount = Number(record && record.amount) || 0;
+      const rate = loanRate(record);
+      const issue = loanIssueDate(record);
+      if (rate && issue && endDate) {
+        return Math.round((amount + calcProfit(amount, rate, issue, endDate)) * 100) / 100;
+      }
+      return Math.round((amount + (Number(record && record.profit) || 0)) * 100) / 100;
+    }
+
+    function lastPaymentDay(record) {
+      const pays = ((record && record.payments) || []).map((p) => p && p.date).filter(Boolean).sort();
+      return pays.length ? pays[pays.length - 1] : "";
+    }
+
+    function loanInterestEnd(record) {
+      const today = todayIso();
+      if (!record) return today;
+      const plannedEnd = record.returnDate || today;
+      const paid = paymentSum(record);
+      const lastPay = lastPaymentDay(record);
+
+      // Уже закрытый по исходной сумме долг не открываем заново:
+      // проценты фиксируем на сроке возврата или на дате полной выплаты.
+      if (record.returnDate && paid > 0.009 && paid + 0.009 >= loanDueOn(record, record.returnDate)) {
+        if (lastPay && lastPay > record.returnDate && paid + 0.009 >= loanDueOn(record, lastPay)) {
+          return lastPay;
+        }
+        if (record.returnDate < today && paid + 0.009 >= loanDueOn(record, today)) {
+          return today;
+        }
+        return record.returnDate;
+      }
+
+      // Просроченный незакрытый займ: проценты идут до сегодняшнего дня.
+      if (record.returnDate && record.returnDate < today) return today;
+      return plannedEnd;
+    }
+
     function loanInterest(record) {
       if (!record || record.category !== "Деньги в долг") return 0;
-      const rate = Number(record.interestRate != null ? record.interestRate : record.rate) || 0;
+      const rate = loanRate(record);
       const amount = Number(record.amount) || 0;
-      const issue = record.issueDate || record.date;
+      const issue = loanIssueDate(record);
       if (rate && issue) {
-        const end = record.returnDate || todayIso();
+        const end = loanInterestEnd(record);
         return Math.round(calcProfit(amount, rate, issue, end) * 100) / 100;
       }
       return Math.round((Number(record.profit) || 0) * 100) / 100;
@@ -4554,7 +4601,9 @@ grant all on table public.finance_state to anon, authenticated, public;`;
       if (year && month && isFutureMonth(year, month)) {
         end = monthExclusiveEnd(year, month);
       }
-      if (r.returnDate && r.returnDate < end) return r.returnDate;
+      // Пока срок не прошёл, считаем только до даты возврата.
+      // После просрочки незакрытый займ продолжает начисляться дальше.
+      if (r.returnDate && r.returnDate >= todayIso() && r.returnDate < end) return r.returnDate;
       return end;
     }
 
@@ -4655,13 +4704,13 @@ grant all on table public.finance_state to anon, authenticated, public;`;
     function interestProfit(name) {
       return debtRecords(name)
         .filter((r) => r.category === "Деньги в долг" && r.loanSide !== "in")
-        .reduce((sum, r) => sum + (Number(r.profit) || 0), 0);
+        .reduce((sum, r) => sum + loanInterest(r), 0);
     }
 
     function interestLoss(name) {
       return debtRecords(name)
         .filter((r) => isBorrowed(r))
-        .reduce((sum, r) => sum + (Number(r.profit) || 0), 0);
+        .reduce((sum, r) => sum + loanInterest(r), 0);
     }
 
     function ourDebt(name) {
@@ -4743,7 +4792,7 @@ grant all on table public.finance_state to anon, authenticated, public;`;
         formatDate(r.date), formatDate(r.issueDate), formatDate(r.returnDate),
         r.category, r.subCategory, r.type, recordTypeLabel(r),
         r.comment, r.invoiceNumber, r.legalEntity, r.month,
-        r.amount, formatMoney(r.amount), formatMoney(r.profit),
+        r.amount, formatMoney(r.amount), formatMoney(r.profit), formatMoney(loanInterest(r)),
         formatMoney(remainingOf(r)), formatMoney(paymentSum(r)),
         "остаток", "погашен", "выплата",
         isBorrowed(r) ? "взяли наш долг без срока" : "",
@@ -5368,7 +5417,7 @@ grant all on table public.finance_state to anon, authenticated, public;`;
           <td>${formatMoney(r.amount)}</td>
           <td class="${remainClass(r)}">${formatMoney(Math.max(0, remainingOf(r)))}</td>
           <td class="${isFullyPaid(r) ? "remain-paid" : "type-debit"}">${escapeHtml(recordTypeLabel(r))}</td>
-          <td class="muted">${r.category === "Деньги в долг" ? (isBorrowed(r) ? "потери " : "") + formatMoney(r.profit) : "—"}</td>
+          <td class="muted">${r.category === "Деньги в долг" ? (isBorrowed(r) ? "потери " : "") + formatMoney(loanInterest(r)) : "—"}</td>
           <td class="wrap muted">${escapeHtml(r.comment || "—")}</td>
           <td>
             ${recordActionButtons(r)}
@@ -5378,7 +5427,7 @@ grant all on table public.finance_state to anon, authenticated, public;`;
 
       const cards = rows.map((r) => {
         const extra = r.category === "Деньги в долг"
-          ? (isBorrowed(r) ? "Потери: " : "Прибыль: ") + formatMoney(r.profit)
+          ? (isBorrowed(r) ? "Потери: " : "Прибыль: ") + formatMoney(loanInterest(r))
           : [r.category === "Аренда помещения" ? "" : r.month, r.invoiceNumber ? "№ " + r.invoiceNumber : "", r.legalEntity].filter(Boolean).join(" · ");
         return `
         <div class="record-card ${rowClass(r)}" data-open-record="${escapeHtml(r.id)}">
@@ -6370,7 +6419,9 @@ grant all on table public.finance_state to anon, authenticated, public;`;
       const rate = document.getElementById("field-rate").value;
       const issue = document.getElementById("field-issue").value;
       const ret = document.getElementById("field-return").value;
-      const profit = calcProfit(amount, rate, issue, ret);
+      const today = todayIso();
+      const end = ret && ret < today ? today : ret;
+      const profit = calcProfit(amount, rate, issue, end);
       const preview = document.getElementById("profit-preview");
       const borrowed = state.loanSide === "in";
       preview.classList.toggle("loss", borrowed);
